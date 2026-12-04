@@ -17,7 +17,7 @@ class Reading:
     smoke_raw: int
     smoke_base: int
     temp: float
-    flame_raw: int
+    light_raw: int     # 0 = very bright .. 1023 = dark
     local: int
     shown: int
     muted: bool
@@ -29,9 +29,9 @@ class Reading:
         return max(0, self.smoke_raw - self.smoke_base)
 
     @property
-    def flame(self) -> float:
-        """IR intensity 0..1 (module output drops when it sees a flame)."""
-        return max(0.0, min(1.0, (1023 - self.flame_raw) / 1023))
+    def light(self) -> float:
+        """Light intensity 0..1 (the board sends 0 for very bright)."""
+        return max(0.0, min(1.0, (1023 - self.light_raw) / 1023))
 
 
 def parse(line: str) -> Reading | None:
@@ -113,7 +113,7 @@ class ArduinoLink:
         self._stop.set()
 
 
-def local_level(smoke_delta: float, temp: float, flame_raw: int) -> int:
+def local_level(smoke_delta: float, temp: float, light_delta: float) -> int:
     """Same rule as computeLocal() in firewatch.ino (without rate-of-rise)."""
     def scale(v, lo, hi):
         if v < lo:
@@ -122,9 +122,10 @@ def local_level(smoke_delta: float, temp: float, flame_raw: int) -> int:
             return 10
         return 1 + int((v - lo) * 9 / (hi - lo))
 
-    s, t, f = scale(smoke_delta, 60, 400), scale(temp, 45, 70), scale(1023 - flame_raw, 250, 850)
-    lvl = max(s, t, f)
-    if sum(x >= 3 for x in (s, t, f)) >= 2:
+    s, t = scale(smoke_delta, 60, 400), scale(temp, 45, 70)
+    li = min(3, scale(light_delta, 80, 500))          # light alone stops at 3
+    lvl = max(s, t, li)
+    if sum(x >= 3 for x in (s, t, li)) >= 2:
         lvl = min(10, lvl + 2)
     return lvl
 
@@ -140,18 +141,19 @@ class SimLink(ArduinoLink):
         self.port = "simulated"
 
     def run(self):
-        base, temp, smoke, flame, mute_until, start = 180.0, 23.0, 180.0, 1010.0, 0.0, time.time()
+        room = 560.0                                  # light sensor value in a normally lit room
+        base, temp, smoke, light, mute_until, start = 180.0, 23.0, 180.0, room, 0.0, time.time()
         while not self._stop.is_set():
             fire = self.vision.fire
             vsmoke = self.vision.smoke
             temp += ((23 + 45 * fire) - temp) * 0.015 + random.uniform(-0.05, 0.05)
             smoke += ((base + 380 * max(fire * 0.8, vsmoke)) - smoke) * 0.04 + random.uniform(-3, 3)
-            flame += ((1010 - 800 * fire) - flame) * 0.2 + random.uniform(-4, 4)
+            light += ((room - 450 * fire) - light) * 0.2 + random.uniform(-4, 4)
             if self._mute:
                 self._mute = False
                 mute_until = time.time() + 60
             warm = time.time() - start < 3
-            local = 0 if warm else local_level(smoke - base, temp, int(flame))
-            self.reading = Reading(int(smoke), int(base), round(temp, 1), int(flame), local,
+            local = 0 if warm else local_level(smoke - base, temp, room - light)
+            self.reading = Reading(int(smoke), int(base), round(temp, 1), int(light), local,
                                    max(local, self.level), time.time() < mute_until, warm, time.time())
             time.sleep(0.25)
