@@ -11,9 +11,8 @@
 
   WIRING
     D2..D6   -> green LED 1..5   (each LED through 220 Ω)
-    D7..D11  -> red LED 1..5     (each LED through 220 Ω)
+    D7,D8,D9,D11,D13 -> red LED 1..5   (each LED through 220 Ω; D10 not used)
     D12      -> buzzer +, buzzer - to GND (no transistor needed)
-    D13      -> on-board LED = PC link indicator
     A0       -> gas sensor (MQ-2) AO
     A1       -> heat sensor (LM35) middle leg
     A2       -> light sensor AO
@@ -29,9 +28,8 @@
 #define LIGHT_INVERT 0        // set 1 if your light sensor value goes UP when it gets brighter
 
 const uint8_t GREEN_PINS[5] = {2, 3, 4, 5, 6};     // green 1..5
-const uint8_t RED_PINS[5]   = {7, 8, 9, 10, 11};   // red 1..5
+const uint8_t RED_PINS[5]   = {7, 8, 9, 11, 13};   // red 1..5 (D10 not used)
 const uint8_t PIN_BUZZER = 12;
-const uint8_t PIN_LINK   = 13;
 const uint8_t PIN_SMOKE  = A0;
 const uint8_t PIN_TEMP   = A1;
 const uint8_t PIN_LIGHT  = A2;
@@ -221,7 +219,6 @@ void setup() {
     pinMode(RED_PINS[i], OUTPUT);
   }
   pinMode(PIN_BUZZER, OUTPUT);
-  pinMode(PIN_LINK, OUTPUT);
   pinMode(PIN_BUTTON, INPUT_PULLUP);
 }
 
@@ -236,7 +233,6 @@ void loop() {
 
   drawLeds();
   driveBuzzer();
-  digitalWrite(PIN_LINK, warm ? (millis() / 500) % 2 : linked);
 
   if (millis() - lastReport >= REPORT_MS) {
     lastReport = millis();
