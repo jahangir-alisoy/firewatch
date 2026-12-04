@@ -13,6 +13,8 @@
     D2..D6   -> green LED 1..5   (each LED through 220 Ω)
     D7,D8,D9,D11,D13 -> red LED 1..5   (each LED through 220 Ω; D10 not used)
     D12      -> buzzer +, buzzer - to GND (no transistor needed)
+                silent up to level 5; from level 6 (first red) it beeps,
+                a bit faster, longer and higher at every level up to 10
     A0       -> gas sensor (MQ-2) AO
     A1       -> heat sensor (LM35) middle leg
     A2       -> light sensor AO
@@ -50,10 +52,12 @@ const int   LIGHT_DELTA_MIN = 80;    // brighter than the room's normal light by
 const int   LIGHT_DELTA_MAX = 500;
 const uint8_t LIGHT_LEVEL_MAX = 3;   // light alone (lamp, sunlight) stops at 3: no buzzer
 
-const unsigned int BUZZER_HZ = 2500; // tone() sounds on both passive and active buzzers
-
-const uint8_t LEVEL_WARN  = 4;
-const uint8_t LEVEL_ALARM = 7;
+// buzzer (tone() sounds on both passive and active buzzers)
+const uint8_t BUZZER_FROM = 6;                                  // first red LED
+//                               level:   6     7     8     9    10
+const unsigned int BEEP_EVERY_MS[5] = {1500, 1100,  800,  550,  350};
+const unsigned int BEEP_LONG_MS[5]  = { 100,  140,  180,  220,  250};
+const unsigned int BEEP_HZ[5]       = {2000, 2200, 2400, 2600, 2800};
 
 // ---- state ---------------------------------------------------------------
 float smokeBase = 0, lightBase = -1;
@@ -185,16 +189,15 @@ void drawLeds() {
 }
 
 void driveBuzzer() {
-  static bool sounding = false;
-  unsigned long t = millis();
-  bool on = false;
-  if (!muted()) {
-    if (shownLevel >= LEVEL_ALARM)     on = (t / 250) % 2;      // 2 Hz beeping
-    else if (shownLevel >= LEVEL_WARN) on = (t % 3000) < 60;    // short chirp every 3 s
+  static unsigned int playing = 0;                              // Hz now sounding, 0 = silent
+  unsigned int hz = 0;
+  if (!muted() && shownLevel >= BUZZER_FROM) {
+    uint8_t k = shownLevel - BUZZER_FROM;                       // 0 (level 6) .. 4 (level 10)
+    if (millis() % BEEP_EVERY_MS[k] < BEEP_LONG_MS[k]) hz = BEEP_HZ[k];
   }
-  if (on != sounding) {
-    sounding = on;
-    if (on) tone(PIN_BUZZER, BUZZER_HZ);
+  if (hz != playing) {
+    playing = hz;
+    if (hz) tone(PIN_BUZZER, hz);
     else    noTone(PIN_BUZZER);
   }
 }
