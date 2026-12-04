@@ -134,7 +134,6 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .lvbar{display:grid;grid-template-columns:repeat(10,1fr);gap:5px}
 .lvbar i{height:26px;border-radius:8px;background:var(--track);transition:background .25s,box-shadow .25s}
 .lvbar i.on.g{background:var(--good);box-shadow:0 0 16px -3px var(--good),inset 0 1px 0 rgba(255,255,255,.5)}
-.lvbar i.on.y{background:var(--warn);box-shadow:0 0 16px -3px var(--warn),inset 0 1px 0 rgba(255,255,255,.55)}
 .lvbar i.on.r{background:var(--crit);box-shadow:0 0 16px -3px var(--crit),inset 0 1px 0 rgba(255,255,255,.4)}
 .src{display:flex;gap:16px;margin-top:14px;color:var(--ink2);font-size:13px}
 .src span{display:inline-flex;align-items:center;gap:6px} .src b{font-weight:600;color:var(--ink)}
@@ -260,7 +259,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
         <div class="hd"><span><svg class="i"><use href="#i-chip"/></svg><span data-i18n="sensors"></span></span><span class="num" id="sLvl"></span></div>
         <div class="row" id="rGas"><span class="ic"><svg class="i"><use href="#i-smoke"/></svg></span><span class="nm" data-i18n="smoke"></span><span class="val num" id="gas">—</span><canvas id="spGas"></canvas></div>
         <div class="row" id="rTemp"><span class="ic"><svg class="i"><use href="#i-temp"/></svg></span><span class="nm" data-i18n="heat"></span><span class="val num" id="temp">—</span><canvas id="spTemp"></canvas></div>
-        <div class="row" id="rFlame"><span class="ic"><svg class="i"><use href="#i-ir"/></svg></span><span class="nm" data-i18n="flame"></span><span class="val num" id="flame">—</span><canvas id="spFlame"></canvas></div>
+        <div class="row" id="rLight"><span class="ic"><svg class="i"><use href="#i-sun"/></svg></span><span class="nm" data-i18n="lightS"></span><span class="val num" id="light">—</span><canvas id="spLight"></canvas></div>
         <div class="hint" id="hint"></div>
       </section>
     </aside>
@@ -282,13 +281,13 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 <script>
 const T = {
   az: { clear:'Normal', warning:'Diqqət', alarm:'Təhlükə', cam:'Kamera', sensors:'Sensorlar', noCam:'Kamera yoxdur',
-        noLink:'Arduino yoxdur', warm:'MQ-2 qızınır…', smoke:'Tüstü', heat:'İstilik', flame:'Alov', fire:'Alov',
+        noLink:'Arduino yoxdur', warm:'MQ-2 qızınır…', smoke:'Tüstü', heat:'İstilik', lightS:'İşıq', fire:'Alov',
         last5:'Son 5 dəqiqə', events:'Hadisələr', peak:'pik', mute:'Səsi susdur', muted:'Susdurulub',
         offline:'Bağlantı yoxdur', now:'indi', min:'dəq', light:'Açıq', dark:'Tünd', level:'Səviyyə',
         ev:{ start:'Sistem işə düşdü', cam_on:'Kamera qoşuldu', cam_off:'Kamera itdi', link_on:'Sensorlar qoşuldu',
              link_off:'Sensorlar ayrıldı', snapshot:'Şəkil saxlandı', mute:'Səs susduruldu', model_err:'Model xətası' } },
   en: { clear:'Clear', warning:'Warning', alarm:'Alarm', cam:'Camera', sensors:'Sensors', noCam:'No camera',
-        noLink:'No Arduino', warm:'MQ-2 warming up…', smoke:'Smoke', heat:'Heat', flame:'Flame', fire:'Fire',
+        noLink:'No Arduino', warm:'MQ-2 warming up…', smoke:'Smoke', heat:'Heat', lightS:'Light', fire:'Fire',
         last5:'Last 5 minutes', events:'Events', peak:'peak', mute:'Mute buzzer', muted:'Muted',
         offline:'Offline', now:'now', min:'min', light:'Light', dark:'Dark', level:'Level',
         ev:{ start:'System started', cam_on:'Camera connected', cam_off:'Camera lost', link_on:'Sensors online',
@@ -407,10 +406,12 @@ function applyLang() {
   if (last) render(last);
 }
 
-/* ---------------- level bar (mirrors the 10 LEDs: 3 green, 3 yellow, 4 red) ---------------- */
+/* ---------------- level bar (mirrors the 10 LEDs: 5 green, 5 red) ---------------- */
 for (let i = 0; i < 10; i++) {
-  const s = document.createElement('i'); s.className = i < 3 ? 'g' : i < 6 ? 'y' : 'r'; $('lvbar').appendChild(s);
+  const s = document.createElement('i'); s.className = i < 5 ? 'g' : 'r'; $('lvbar').appendChild(s);
 }
+// 0-1: 5 green, 2: 4 green ... 5: 1 green, 6: 1 red ... 10: 5 red (same rule as drawLeds() in firewatch.ino)
+const ledOn = (i, level) => i < 5 ? level <= i + 1 : level >= i + 1;
 
 /* ---------------- websocket ---------------- */
 function connect() {
@@ -438,7 +439,7 @@ function render(m) {
   $('level').className = 'card glass ' + (m.state === 'WARNING' ? 's-warn' : m.state === 'ALARM' ? 's-alarm' : '');
   $('stateLabel').textContent = t(sKey);
   $('lvl').textContent = m.level;
-  [...$('lvbar').children].forEach((s, i) => s.classList.toggle('on', i < m.level));
+  [...$('lvbar').children].forEach((s, i) => s.classList.toggle('on', ledOn(i, m.level)));
   document.title = (m.state === 'CLEAR' ? '' : `${t(sKey)} ${m.level}/10 · `) + 'FireWatch';
 
   const v = m.vision;
@@ -463,7 +464,7 @@ function render(m) {
   $('mute').title = t(s && s.muted ? 'muted' : 'mute');
   const hint = $('hint');
   if (!s) {
-    ['gas', 'temp', 'flame'].forEach(k => $(k).textContent = '—');
+    ['gas', 'temp', 'light'].forEach(k => $(k).textContent = '—');
     $('sLvl').textContent = ''; $('srcS').textContent = '—';
     hint.className = 'hint show'; hint.textContent = t('noLink');
   } else {
@@ -472,7 +473,7 @@ function render(m) {
     $('gas').innerHTML = `+${s.gas}`;
     $('rGas').title = `MQ-2 · raw ${s.smoke_raw} · base ${s.smoke_base}`;
     $('temp').innerHTML = `${s.temp.toFixed(1)}<small>°C</small>`;
-    $('flame').innerHTML = `${Math.round(s.flame * 100)}<small>%</small>`;
+    $('light').innerHTML = `${Math.round(s.light * 100)}<small>%</small>`;
   }
   redraw();
   events(m.events);
@@ -481,7 +482,7 @@ function render(m) {
 function redraw() {
   spark('spGas', hist.map(p => p.gas), 0, 400);
   spark('spTemp', hist.map(p => p.temp), null, null);
-  spark('spFlame', hist.map(p => p.flame), 0, 1);
+  spark('spLight', hist.map(p => p.light), 0, 1);
   chart();
 }
 

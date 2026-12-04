@@ -165,11 +165,11 @@ class Hub:
                     writer = csv.writer(fh)
                     if new:
                         writer.writerow(["time", "level", "state", "vision_fire", "vision_smoke",
-                                         "smoke_raw", "smoke_base", "temp_c", "flame_raw", "sensor_level"])
+                                         "smoke_raw", "smoke_base", "temp_c", "light_raw", "sensor_level"])
                     log_day = day
                 writer.writerow([datetime.now().isoformat(timespec="seconds"), self.shown, self.state,
                                  f"{self.vision.fire:.3f}", f"{self.vision.smoke:.3f}",
-                                 *((r.smoke_raw, r.smoke_base, r.temp, r.flame_raw, r.local) if r else ("",) * 5)])
+                                 *((r.smoke_raw, r.smoke_base, r.temp, r.light_raw, r.local) if r else ("",) * 5)])
                 fh.flush()
             time.sleep(0.25)
 
@@ -188,7 +188,7 @@ class Hub:
                 "fire": round(self.vision.fire, 3), "smoke": round(self.vision.smoke, 3),
                 "temp": r.temp if r else None,
                 "gas": r.smoke_delta if r else None,
-                "flame": round(r.flame, 3) if r else None}
+                "light": round(r.light, 3) if r else None}
 
     def snapshot_state(self) -> dict:
         r = self.link.reading if self.link.online else None
@@ -201,7 +201,7 @@ class Hub:
                        "boxes": len(self.vision.detections)},
             "sensors": None if not r else {
                 "smoke_raw": r.smoke_raw, "smoke_base": r.smoke_base, "gas": r.smoke_delta,
-                "temp": r.temp, "flame": r.flame, "local": r.local, "leds": r.shown,
+                "temp": r.temp, "light": r.light, "local": r.local, "leds": r.shown,
                 "muted": r.muted, "warm": r.warm},
             "link": {"online": self.link.online, "sim": self.link.sim, "port": self.link.port},
             "events": list(self.events)[-30:],

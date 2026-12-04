@@ -5,30 +5,36 @@
     LINKED  : the PC sends the fused AI+sensor level (0..10). LEDs show max(PC, local).
     LOCAL   : no message from PC for 3 s -> the board decides alone from its own sensors.
 
-  WIRING (see the table in the chat reply)
-    D2..D11  -> 10 LEDs (each through 330 Ω to GND). D2 = LED 1 ... D11 = LED 10
-    D12      -> buzzer (via NPN transistor, or a 3-pin active buzzer module's I/O)
+  LEDS (level -> what is lit)
+    0-1 -> 5 green   2 -> 4 green   3 -> 3 green   4 -> 2 green   5 -> 1 green
+    6   -> 1 red     7 -> 2 red     8 -> 3 red     9 -> 4 red    10 -> 5 red   (greens off from 6)
+
+  WIRING
+    D2..D6   -> green LED 1..5   (each LED through 220 Ω)
+    D7..D11  -> red LED 1..5     (each LED through 220 Ω)
+    D12      -> buzzer +, buzzer - to GND (no transistor needed)
     D13      -> on-board LED = PC link indicator
-    A0       -> MQ-2 module AO
-    A1       -> LM35 Vout
-    A2       -> IR flame module AO (optional, set USE_FLAME 0 if not connected)
+    A0       -> gas sensor (MQ-2) AO
+    A1       -> heat sensor (LM35) middle leg
+    A2       -> light sensor AO
     A3       -> push button to GND (mute 60 s)
 
   Serial 115200
-    Board -> PC : D,smokeRaw,smokeBase,temp_x10,flameRaw,local,shown,muted,warm
+    Board -> PC : D,smokeRaw,smokeBase,temp_x10,lightRaw,local,shown,muted,warm
+                  (lightRaw: 0 = very bright ... 1023 = dark)
     PC -> Board : L<0..10>   fused level
                   M          mute buzzer 60 s
 */
 
-#define USE_FLAME 1
-#define BUZZER_ACTIVE_LOW 0   // set 1 if your buzzer module beeps when the pin is LOW
+#define LIGHT_INVERT 0        // set 1 if your light sensor value goes UP when it gets brighter
 
-const uint8_t LED_PINS[10] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+const uint8_t GREEN_PINS[5] = {2, 3, 4, 5, 6};     // green 1..5
+const uint8_t RED_PINS[5]   = {7, 8, 9, 10, 11};   // red 1..5
 const uint8_t PIN_BUZZER = 12;
 const uint8_t PIN_LINK   = 13;
 const uint8_t PIN_SMOKE  = A0;
 const uint8_t PIN_TEMP   = A1;
-const uint8_t PIN_FLAME  = A2;
+const uint8_t PIN_LIGHT  = A2;
 const uint8_t PIN_BUTTON = A3;
 
 // ---- tuning --------------------------------------------------------------
@@ -42,19 +48,22 @@ const int   SMOKE_DELTA_MAX = 400;   // -> level 10
 const float TEMP_MIN        = 45.0;  // °C -> level 1
 const float TEMP_MAX        = 70.0;  // °C -> level 10
 const float ROR_LIMIT       = 8.0;   // °C rise per minute -> at least level 6
-const int   FLAME_MIN       = 250;   // intensity = 1023 - raw
-const int   FLAME_MAX       = 850;
+const int   LIGHT_DELTA_MIN = 80;    // brighter than the room's normal light by this -> level 1
+const int   LIGHT_DELTA_MAX = 500;
+const uint8_t LIGHT_LEVEL_MAX = 3;   // light alone (lamp, sunlight) stops at 3: no buzzer
+
+const unsigned int BUZZER_HZ = 2500; // tone() sounds on both passive and active buzzers
 
 const uint8_t LEVEL_WARN  = 4;
 const uint8_t LEVEL_ALARM = 7;
 
 // ---- state ---------------------------------------------------------------
-float smokeBase = 0;
+float smokeBase = 0, lightBase = -1;
 float tempC = 0;
-int   smokeRaw = 0, flameRaw = 1023;
+int   smokeRaw = 0, lightRaw = 1023;
 uint8_t localLevel = 0, pcLevel = 0, shownLevel = 0;
 
-unsigned long lastPcMsg = 0, muteUntil = 0, lastReport = 0;
+unsigned long lastPcMsg = 0, muteUntil = 0, lastReport = 0, lastLightBase = 0;
 bool linked = false, warm = true, everLinked = false;
 
 float tempRing[7];            // one sample every 10 s -> 60 s window
@@ -116,8 +125,9 @@ void readSensors() {
   smokeRaw = readAvg(PIN_SMOKE);
   float t = readAvg(PIN_TEMP) * 500.0 / 1023.0;               // LM35: 10 mV/°C at 5 V ref
   tempC = (tempC == 0) ? t : tempC * 0.8 + t * 0.2;
-#if USE_FLAME
-  flameRaw = readAvg(PIN_FLAME);
+  lightRaw = readAvg(PIN_LIGHT);
+#if LIGHT_INVERT
+  lightRaw = 1023 - lightRaw;
 #endif
 
   if (warm) {
@@ -125,6 +135,14 @@ void readSensors() {
     if (millis() > WARMUP_MS) warm = false;
   } else if (smokeRaw - smokeBase < SMOKE_DELTA_MIN / 2) {
     smokeBase += (smokeRaw - smokeBase) * 0.001;                // slow drift compensation
+  }
+
+  if (millis() - lastLightBase >= 100) {                        // learn the room's normal light (10x/s)
+    lastLightBase = millis();
+    float bright = 1023 - lightRaw;
+    if (lightBase < 0) lightBase = bright;
+    float d = bright - lightBase;
+    lightBase += d * ((warm || d < LIGHT_DELTA_MIN / 2) ? 0.05 : 0.002);  // ~2 s, but ~50 s while brighter
   }
 
   if (millis() - lastRingSample >= 10000 || ringFill == 0) {
@@ -144,13 +162,11 @@ uint8_t computeLocal() {
     float rise = tempC - tempRing[ringIdx];                     // oldest sample = 60 s ago
     if (rise >= ROR_LIMIT && tempL < 6) tempL = 6;
   }
-  uint8_t flameL = 0;
-#if USE_FLAME
-  flameL = scale(1023 - flameRaw, FLAME_MIN, FLAME_MAX);
-#endif
+  uint8_t lightL = scale((1023 - lightRaw) - lightBase, LIGHT_DELTA_MIN, LIGHT_DELTA_MAX);
+  if (lightL > LIGHT_LEVEL_MAX) lightL = LIGHT_LEVEL_MAX;
 
-  uint8_t lvl = max(smokeL, max(tempL, flameL));
-  uint8_t agreeing = (smokeL >= 3) + (tempL >= 3) + (flameL >= 3);
+  uint8_t lvl = max(smokeL, max(tempL, lightL));
+  uint8_t agreeing = (smokeL >= 3) + (tempL >= 3) + (lightL >= 3);
   if (agreeing >= 2) lvl = min(10, lvl + 2);                    // two sensors agree -> escalate
   return lvl;
 }
@@ -158,20 +174,31 @@ uint8_t computeLocal() {
 void drawLeds() {
   if (warm && shownLevel == 0) {                                // chase animation while warming up
     uint8_t pos = (millis() / 120) % 10;
-    for (uint8_t i = 0; i < 10; i++) digitalWrite(LED_PINS[i], i == pos);
+    for (uint8_t i = 0; i < 5; i++) {
+      digitalWrite(GREEN_PINS[i], i == pos);
+      digitalWrite(RED_PINS[i], i + 5 == pos);
+    }
     return;
   }
-  for (uint8_t i = 0; i < 10; i++) digitalWrite(LED_PINS[i], i < shownLevel);
+  for (uint8_t i = 0; i < 5; i++) {
+    digitalWrite(GREEN_PINS[i], shownLevel <= i + 1);           // 0-1: all 5 green ... 5: green 5 only
+    digitalWrite(RED_PINS[i],   shownLevel >= i + 6);           // 6: red 1 ... 10: all 5 red
+  }
 }
 
 void driveBuzzer() {
+  static bool sounding = false;
   unsigned long t = millis();
   bool on = false;
   if (!muted()) {
     if (shownLevel >= LEVEL_ALARM)     on = (t / 250) % 2;      // 2 Hz beeping
     else if (shownLevel >= LEVEL_WARN) on = (t % 3000) < 60;    // short chirp every 3 s
   }
-  digitalWrite(PIN_BUZZER, on ^ BUZZER_ACTIVE_LOW);
+  if (on != sounding) {
+    sounding = on;
+    if (on) tone(PIN_BUZZER, BUZZER_HZ);
+    else    noTone(PIN_BUZZER);
+  }
 }
 
 void report() {
@@ -179,7 +206,7 @@ void report() {
   Serial.print(smokeRaw);              Serial.print(',');
   Serial.print((int)smokeBase);        Serial.print(',');
   Serial.print((int)(tempC * 10));     Serial.print(',');
-  Serial.print(flameRaw);              Serial.print(',');
+  Serial.print(lightRaw);              Serial.print(',');
   Serial.print(localLevel);            Serial.print(',');
   Serial.print(shownLevel);            Serial.print(',');
   Serial.print(muted() ? 1 : 0);       Serial.print(',');
@@ -189,7 +216,10 @@ void report() {
 // ---- main ----------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
-  for (uint8_t i = 0; i < 10; i++) pinMode(LED_PINS[i], OUTPUT);
+  for (uint8_t i = 0; i < 5; i++) {
+    pinMode(GREEN_PINS[i], OUTPUT);
+    pinMode(RED_PINS[i], OUTPUT);
+  }
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_LINK, OUTPUT);
   pinMode(PIN_BUTTON, INPUT_PULLUP);
